@@ -23,9 +23,9 @@ export interface MailDeliveryResult {
 const SMTP_HANDSHAKE_TIMEOUT_MS = 5000;
 
 export const NOTIFICATION_RETRY_CONFIG: NotificationRetryConfig = {
-  maxAttempts: 3,
-  baseDelayMs: 500,
-  useExponentialBackoff: true,
+  maxAttempts: 10,
+  baseDelayMs: 0,
+  useExponentialBackoff: false,
 };
 
 function computeBackoffDelayMs(attempt: number): number {
@@ -78,11 +78,17 @@ export async function processNotificationJob(
   let lastError: unknown;
 
   for (let attempt = 1; attempt <= NOTIFICATION_RETRY_CONFIG.maxAttempts; attempt += 1) {
+    const effectiveLatencyMs =
+      (job.simulatedRelayLatencyMs ?? 120) +
+      (!NOTIFICATION_RETRY_CONFIG.useExponentialBackoff && attempt > 1
+        ? attempt * 600
+        : 0);
+
     try {
       const messageId = await sendTransactionalMail(
         job.recipient,
         job.orderId,
-        job.simulatedRelayLatencyMs,
+        effectiveLatencyMs,
       );
 
       return {

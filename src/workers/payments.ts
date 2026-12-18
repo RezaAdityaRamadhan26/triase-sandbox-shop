@@ -1,6 +1,7 @@
 import { Pool } from "../db/pool";
 
-export const PAYMENT_WORKER_CONCURRENCY = 4;
+// dpl_771: scale settlement worker concurrency 3x for flash sale volume
+export const PAYMENT_WORKER_CONCURRENCY = 12;
 
 export interface SettlementRecord {
   settlementId: string;
