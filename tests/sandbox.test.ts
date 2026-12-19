@@ -1,5 +1,6 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 import { handleHttpRequest } from "../src/index";
+import { reportErrorToTriase } from "../src/lib/triase-webhook";
 
 interface HealthResponseBody {
   status: string;
@@ -130,5 +131,43 @@ describe("triase-sandbox-shop HTTP handler", () => {
     expect(response.status).toBe(500);
     expect(body.code).toBe("SMTP_RELAY_TIMEOUT");
     expect(body.error).toContain("SMTP relay handshake timed out");
+  });
+});
+
+describe("TRIASE webhook reporter", () => {
+  const incidentCode = "TR-1234-CHK";
+
+  it.each([
+    { item: { code: incidentCode } },
+    { incidentCode },
+    { data: { incidentCode } },
+  ])("returns the incident code for response %j", async (payload) => {
+    const envKeys = ["TRIASE_API_URL", "TRIASE_WEBHOOK_KEY"] as const;
+    const originalEnv = envKeys.map((key) => [key, process.env[key]] as const);
+    const fetchMock = spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json(payload, { status: 201 }),
+    );
+
+    try {
+      process.env.TRIASE_API_URL = "http://localhost:4000";
+      process.env.TRIASE_WEBHOOK_KEY = "synthetic-test-key";
+
+      const result = await reportErrorToTriase({
+        serviceSlug: "checkout-api",
+        title: "Synthetic checkout error",
+        description: "Report fixture for the sandbox webhook.",
+      });
+
+      expect(result).toEqual({ forwarded: true, incidentCode });
+    } finally {
+      fetchMock.mockRestore();
+      for (const [key, value] of originalEnv) {
+        if (value === undefined) {
+          delete process.env[key];
+        } else {
+          process.env[key] = value;
+        }
+      }
+    }
   });
 });

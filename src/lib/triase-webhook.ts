@@ -19,6 +19,10 @@ function extractIncidentCode(body: unknown): string | undefined {
     return undefined;
   }
 
+  if (isRecord(body.item) && typeof body.item.code === "string" && body.item.code.length > 0) {
+    return body.item.code;
+  }
+
   if (typeof body.incidentCode === "string" && body.incidentCode.length > 0) {
     return body.incidentCode;
   }
