@@ -38,6 +38,12 @@ Server berjalan secara default di `http://localhost:4100` (dapat diubah melalui 
 | `POST` | `/internal/settlements` | Menjalankan batch settlement paralel (`{ batchIds: string[] }`). |
 | `POST` | `/debug/trigger-pool-exhaustion` | Memicu saturasi DB pool `12/12` dari deploy `dpl_771` secara deterministik (`500 POOL_EXHAUSTED`). |
 | `POST` | `/debug/trigger-notify-storm` | Memicu retry storm tanpa backoff hingga timeout handshake SMTP (`500 SMTP_RELAY_TIMEOUT`). |
+| `GET` | `/debug/scenarios` | Daftar 7 skenario error beserta service slug, method, path, dan ringkasan. |
+| `POST` | `/debug/trigger-gateway-timeout` | Timeout upstream (`504 GATEWAY_TIMEOUT`), `edge-gateway`. |
+| `POST` | `/debug/trigger-auth-crash` | Payload bearer token rusak (`500 AUTH_TOKEN_CRASH`), `edge-gateway`. |
+| `POST` | `/debug/trigger-settlement-crash` | Metadata merchant kosong (`500 SETTLEMENT_CRASH`), `payments-worker`. |
+| `POST` | `/debug/trigger-pricing-bug` | Total negatif akibat diskon bertumpuk (`500 NEGATIVE_CHECKOUT_TOTAL`), `checkout-api`. |
+| `POST` | `/debug/trigger-db-deadlock` | Simulasi deadlock transfer ledger (`503 LEDGER_DEADLOCK`), `db-primary`. |
 
 ## Contoh `curl` untuk Menguji & Memicu Bug Simulasi
 
@@ -55,6 +61,14 @@ curl -X POST http://localhost:4100/debug/trigger-pool-exhaustion
 
 # 4. Memicu bug dpl_771: SMTP retry storm timeout (500 SMTP_RELAY_TIMEOUT)
 curl -X POST http://localhost:4100/debug/trigger-notify-storm
+
+# 5. Skenario tambahan
+curl http://localhost:4100/debug/scenarios
+curl -X POST http://localhost:4100/debug/trigger-gateway-timeout
+curl -X POST http://localhost:4100/debug/trigger-auth-crash
+curl -X POST http://localhost:4100/debug/trigger-settlement-crash
+curl -X POST http://localhost:4100/debug/trigger-pricing-bug
+curl -X POST http://localhost:4100/debug/trigger-db-deadlock
 ```
 
 ## Integrasi Webhook Opsional ke TRIASE
@@ -65,8 +79,20 @@ Salin `.env.example` menjadi `.env` lalu isi `TRIASE_API_URL` dan `TRIASE_WEBHOO
 PORT=4100
 TRIASE_API_URL=http://localhost:4000
 TRIASE_WEBHOOK_KEY=your_sandbox_webhook_key
+SANDBOX_DEBUG_KEY=""
 ```
 
-Ketika kedua variabel terisi, setiap `TimeoutError` (`500`) dari `/api/checkout`, `/api/notify`, `/debug/trigger-pool-exhaustion`, dan `/debug/trigger-notify-storm` akan otomatis dikirim ke `POST ${TRIASE_API_URL}/api/incidents/report` dengan header `x-webhook-key` (timeout `3000ms`). Jika belum dikonfigurasi atau backend TRIASE tidak aktif, server sandbox tetap berjalan normal dan mengembalikan `{ forwarded: false, reason }` pada field `webhook`.
+Ketika kedua variabel webhook terisi, setiap kegagalan dari tujuh trigger debug yang sesuai dan `TimeoutError` dari `/api/checkout` serta `/api/notify` akan otomatis dikirim ke `POST ${TRIASE_API_URL}/api/incidents/report` dengan header `x-webhook-key` (timeout `3000ms`). Jika belum dikonfigurasi atau backend TRIASE tidak aktif, server sandbox tetap berjalan normal dan mengembalikan `{ forwarded: false, reason }` pada field `webhook`.
+
+## Kontrol debug
+
+Jika `SANDBOX_DEBUG_KEY` diisi, seluruh endpoint `/debug/*` memerlukan header `x-debug-key`. Akses tanpa key atau dengan key salah menghasilkan HTTP 401. Gunakan key sintetis saat konfigurasi demo, dan isi key yang kuat pada deployment. Saat key kosong, trigger tersedia langsung untuk demo lokal.
+
+```bash
+curl -H "x-debug-key: YOUR_DEBUG_KEY" http://localhost:4100/debug/scenarios
+curl -X POST -H "x-debug-key: YOUR_DEBUG_KEY" http://localhost:4100/debug/trigger-gateway-timeout
+```
+
+Lima skenario baru memiliki stack trace asli dari modul sumber masing-masing. Ketika perbaikan kode membuat fungsi berhasil, trigger baru dapat mengembalikan HTTP 200 tanpa mengirim laporan error tambahan. `GET /health` tetap tersedia saat skenario gagal; probe kesehatan ini menguji keterjangkauan server dan perlu dilengkapi pengujian trigger untuk membuktikan perbaikan bug.
 
 > Catatan: Seluruh data transaksi, koneksi, dan relay pada repositori ini bersifat sintetis serta tidak memuat kredensial maupun data pribadi nyata.

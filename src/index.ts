@@ -1,3 +1,5 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { debugScenarios, listDebugScenarios } from "./debug-scenarios";
 import { Pool } from "./db/pool";
 import {
   createJsonResponse,
@@ -42,37 +44,35 @@ async function reportTimeoutIfApplicable(
   });
 }
 
-async function runPoolExhaustionScenario(): Promise<never> {
-  const batchIds = Array.from({ length: 12 }, (_, index) => `STL-DBG-${index + 1}`);
-  const settlementPromise = dispatchRoute("/internal/settlements", { batchIds });
+function isDebugAuthorized(request: Request): boolean {
+  const key = process.env.SANDBOX_DEBUG_KEY;
+  if (!key) return true;
 
-  try {
-    await dispatchRoute("/api/checkout", {
-      orderId: "ORD-771",
-      amount: 199000,
-      customerRef: "CUST-DBG-771",
-    });
-    throw new Error("Expected pool exhaustion TimeoutError was not triggered");
-  } finally {
-    await settlementPromise.catch(() => undefined);
-  }
-}
-
-async function runNotifyStormScenario(): Promise<never> {
-  await dispatchRoute("/api/notify", {
-    recipient: "client.demo@triase.demo",
-    orderId: "ORD-820",
-    simulatedRelayLatencyMs: 5000,
-  });
-  throw new Error("Expected SMTP relay TimeoutError was not triggered");
+  const suppliedKey = request.headers.get("x-debug-key") ?? "";
+  const expectedHash = createHash("sha256").update(key).digest();
+  const suppliedHash = createHash("sha256").update(suppliedKey).digest();
+  return timingSafeEqual(expectedHash, suppliedHash);
 }
 
 export async function handleHttpRequest(request: Request): Promise<Response> {
   const { requestId, startedAt } = startGatewayRequest();
   const url = new URL(request.url);
   const { pathname } = url;
+  const scenario = debugScenarios.find(({ method, path }) => method === request.method && path === pathname);
 
   try {
+    if (pathname.startsWith("/debug/") && !isDebugAuthorized(request)) {
+      return createJsonResponse(
+        { error: "Unauthorized debug request", code: "UNAUTHORIZED" },
+        401,
+        requestId,
+        getElapsedMs(startedAt),
+      );
+    }
+
+    if (request.method === "GET" && pathname === "/debug/scenarios") {
+      return createJsonResponse(listDebugScenarios(), 200, requestId, getElapsedMs(startedAt));
+    }
     if (request.method === "GET" && pathname === "/health") {
       return createJsonResponse(
         {
@@ -108,18 +108,15 @@ export async function handleHttpRequest(request: Request): Promise<Response> {
         return createJsonResponse(data, 200, requestId, getElapsedMs(startedAt));
       }
 
-      if (pathname === "/debug/trigger-pool-exhaustion") {
-        await runPoolExhaustionScenario();
-      }
-
-      if (pathname === "/debug/trigger-notify-storm") {
-        await runNotifyStormScenario();
+      if (scenario) {
+        const data = await scenario.run();
+        return createJsonResponse(data, 200, requestId, getElapsedMs(startedAt));
       }
     }
 
     throw new Error(`Route not found: ${request.method} ${pathname}`);
   } catch (error) {
-    const mapped = mapErrorToHttp(error);
+    const mapped = { ...mapErrorToHttp(error), ...scenario?.failure };
     if (mapped.status >= 500) {
       recordGatewayFailure();
     }
@@ -130,9 +127,17 @@ export async function handleHttpRequest(request: Request): Promise<Response> {
       pathname === "/debug/trigger-pool-exhaustion" ||
       pathname === "/debug/trigger-notify-storm";
 
-    const webhook = shouldReportWebhook
-      ? await reportTimeoutIfApplicable(pathname, mapped.code, mapped.message, mapped.stack)
-      : undefined;
+    let webhook: TriaseWebhookResult | undefined;
+    if (scenario?.failure) {
+      webhook = await reportErrorToTriase({
+        serviceSlug: scenario.serviceSlug,
+        title: scenario.name,
+        description: mapped.message,
+        stackTrace: mapped.stack,
+      });
+    } else if (shouldReportWebhook) {
+      webhook = await reportTimeoutIfApplicable(pathname, mapped.code, mapped.message, mapped.stack);
+    }
 
     const responseBody: Record<string, unknown> = {
       error: mapped.message,
