@@ -1,5 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { debugScenarios, listDebugScenarios } from "./debug-scenarios";
+import { checkPricing } from "./pricing-health";
 import { Pool } from "./db/pool";
 import {
   createJsonResponse,
@@ -72,6 +73,13 @@ export async function handleHttpRequest(request: Request): Promise<Response> {
 
     if (request.method === "GET" && pathname === "/debug/scenarios") {
       return createJsonResponse(listDebugScenarios(), 200, requestId, getElapsedMs(startedAt));
+    }
+    if (request.method === "GET" && pathname === "/health/checks/pricing") {
+      const result = checkPricing();
+      const status = result.status === "PASSED" ? 200 : 503;
+      const response = createJsonResponse(result, status, requestId, getElapsedMs(startedAt));
+      response.headers.set("Cache-Control", "no-store");
+      return response;
     }
     if (request.method === "GET" && pathname === "/health") {
       return createJsonResponse(

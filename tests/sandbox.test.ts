@@ -54,6 +54,29 @@ function createJsonRequest(path: string, body?: unknown, method = "POST"): Reque
 }
 
 describe("triase-sandbox-shop HTTP handler", () => {
+  it("checks actual pricing without creating a checkout or reporting an incident", async () => {
+    const response = await handleHttpRequest(createJsonRequest("/health/checks/pricing", undefined, "GET"));
+    const body = await response.json();
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(body.subtotal).toBe(100_000);
+    expect(body.cases).toHaveLength(3);
+    expect(body.cases[0]).toMatchObject({ discount: 20_000, expected: 80_000, actual: 80_000, passed: true });
+    expect(body.cases[1]).toMatchObject({ discount: 100_000, expected: 0, actual: 0, passed: true });
+    const excess = body.cases[2];
+    expect(excess).toMatchObject({ discount: 150_000, expected: 0 });
+    if (excess.actual === 0) {
+      expect(excess.passed).toBe(true);
+      expect(response.status).toBe(200);
+      expect(body).toMatchObject({ status: "PASSED", passed: 3 });
+    } else {
+      expect(excess).toMatchObject({ actual: null, passed: false, error: "RangeError" });
+      expect(response.status).toBe(503);
+      expect(body).toMatchObject({ status: "FAILED", passed: 2 });
+    }
+    expect(body.webhook).toBeUndefined();
+    expect((await handleHttpRequest(createJsonRequest("/health", undefined, "GET"))).status).toBe(200);
+  });
+
   it("returns 200 on GET /health with poolLimit 12 and workerConcurrency 12", async () => {
     const response = await handleHttpRequest(
       new Request("http://localhost:4100/health", { method: "GET" }),
