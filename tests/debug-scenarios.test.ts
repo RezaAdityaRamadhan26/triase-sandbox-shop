@@ -83,9 +83,19 @@ afterAll(() => {
 });
 
 describe("production error demo scenarios", () => {
-  it.each(scenarios)("$path reports a real source stack and returns $status", async (scenario) => {
+  it.each(scenarios)("$path verifies the demo failure or recovered pricing response", async (scenario) => {
     const before = reports.length;
     const response = await request(scenario.path, "POST");
+    // The demo branch reproduces the crash. A pricing fix must return a zero total.
+    const isPricing = scenario.path === "/debug/trigger-pricing-bug";
+    if (isPricing && (response.status === 200 || process.env.TRIASE_EXPECT_PRICING_RECOVERY === "1")) {
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ total: 0 });
+      expect(reports).toHaveLength(before);
+      expect((await request("/health")).status).toBe(200);
+      return;
+    }
+
     const body = await response.json() as { error: string; code: string; stack: string; webhook: unknown };
     expect(response.status).toBe(scenario.status);
     expect(body.code).toBe(scenario.code);

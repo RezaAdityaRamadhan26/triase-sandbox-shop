@@ -96,3 +96,33 @@ curl -X POST -H "x-debug-key: YOUR_DEBUG_KEY" http://localhost:4100/debug/trigge
 Lima skenario baru memiliki stack trace asli dari modul sumber masing-masing. Ketika perbaikan kode membuat fungsi berhasil, trigger baru dapat mengembalikan HTTP 200 tanpa mengirim laporan error tambahan. `GET /health` tetap tersedia saat skenario gagal; probe kesehatan ini menguji keterjangkauan server dan perlu dilengkapi pengujian trigger untuk membuktikan perbaikan bug.
 
 > Catatan: Seluruh data transaksi, koneksi, dan relay pada repositori ini bersifat sintetis serta tidak memuat kredensial maupun data pribadi nyata.
+
+## Regression test Checkout Pricing di Draft PR
+
+Workflow `TRIASE Checkout Pricing` berjalan saat PR dari branch `fix/triase-*` di
+repository ini dibuka, dibuka kembali, atau menerima commit baru yang membuat
+diff PR mencakup `src/services/pricing.ts`. Draft PR bisa langsung diuji.
+Pasang workflow dan script di branch tujuan sebelum membuat PR agent.
+
+PR perlu menambahkan satu file `tests/regression-<kode-insiden>.test.ts` dengan
+`bun:test`. Gunakan impor relatif ke `../src/services/pricing` dan data sintetis.
+Contoh kasus: diskon 60.000 dan 50.000 pada subtotal 100.000 harus menghasilkan
+total 0. Sertakan juga kasus diskon normal dan diskon tepat sebesar subtotal.
+
+1. Runner menyalin test yang sama ke dua direktori sementara. Tiap direktori
+   hanya berisi test dan file pricing dari commit terkait.
+2. Kode awal harus memicu `RangeError` dari pricing saat diskon berlebih.
+   Hasil hijau pada kode awal, test kosong, test yang dilewati atau kegagalan
+   lain membuat verifikasi gagal.
+3. Seluruh kasus harus lulus pada patch. Suite sandbox kemudian dijalankan
+   dengan `TRIASE_EXPECT_PRICING_RECOVERY=1` agar trigger pricing wajib
+   merespons HTTP 200, total 0, dan tanpa webhook insiden baru.
+4. Buka ringkasan run di GitHub Actions untuk hasil tiap tahap dan log Bun.
+
+Untuk verifikasi lokal, siapkan dua salinan sandbox yang terpisah (base dan
+patch) dengan struktur di atas. Jalankan dari root sandbox dengan Python 3.10+
+dan Bun 1.4.0. Runner memakai pustaka standar Python untuk membaca laporan JUnit.
+
+```bash
+python -I .github/scripts/verify-pricing.py /path/to/base /path/to/patch
+```
