@@ -1,4 +1,4 @@
-export const UPSTREAM_TIMEOUT_MS = 40;
+export const UPSTREAM_TIMEOUT_MS = 5000;
 const UPSTREAM_LATENCY_MS = 120;
 
 export class GatewayTimeoutError extends Error {
