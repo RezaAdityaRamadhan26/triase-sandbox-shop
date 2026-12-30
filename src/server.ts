@@ -11,6 +11,11 @@ function parseCheckoutPayload(payload: unknown): CheckoutPayload {
     !isRecord(payload) ||
     typeof payload.orderId !== "string" ||
     typeof payload.amount !== "number" ||
+    (payload.couponCodes !== undefined && (
+      !Array.isArray(payload.couponCodes) ||
+      payload.couponCodes.length > 2 ||
+      !payload.couponCodes.every((code) => typeof code === "string")
+    )) ||
     typeof payload.customerRef !== "string"
   ) {
     throw new TypeError("Malformed checkout payload");
@@ -19,6 +24,7 @@ function parseCheckoutPayload(payload: unknown): CheckoutPayload {
   return {
     orderId: payload.orderId,
     amount: payload.amount,
+    couponCodes: payload.couponCodes,
     customerRef: payload.customerRef,
   };
 }
@@ -37,7 +43,7 @@ function parseNotificationPayload(payload: unknown): {
   }
 
   const simulatedRelayLatencyMs =
-    typeof payload.simulatedRelayLatencyMs === "number"
+    process.env.SANDBOX_DEMO_MODE === "true" && typeof payload.simulatedRelayLatencyMs === "number"
       ? payload.simulatedRelayLatencyMs
       : undefined;
 

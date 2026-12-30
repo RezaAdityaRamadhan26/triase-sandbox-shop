@@ -1,3 +1,7 @@
+import { coupons } from "./checkout";
+import html from "../shop/index.html" with { type: "text" };
+import css from "../shop/shop.css" with { type: "text" };
+import javascript from "../shop/shop.js" with { type: "text" };
 import { createHash, timingSafeEqual } from "node:crypto";
 import { debugScenarios, listDebugScenarios } from "./debug-scenarios";
 import { checkPricing } from "./pricing-health";
@@ -47,7 +51,7 @@ async function reportTimeoutIfApplicable(
 
 function isDebugAuthorized(request: Request): boolean {
   const key = process.env.SANDBOX_DEBUG_KEY;
-  if (!key) return true;
+  if (!key?.trim()) return process.env.NODE_ENV !== "production";
 
   const suppliedKey = request.headers.get("x-debug-key") ?? "";
   const expectedHash = createHash("sha256").update(key).digest();
@@ -59,9 +63,21 @@ export async function handleHttpRequest(request: Request): Promise<Response> {
   const { requestId, startedAt } = startGatewayRequest();
   const url = new URL(request.url);
   const { pathname } = url;
+  if (request.method === "GET") {
+    if (["/", "/keranjang", "/kupon", "/checkout"].includes(pathname)) {
+      return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
+    }
+    if (pathname === "/shop.css") return new Response(css, { headers: { "Content-Type": "text/css" } });
+    if (pathname === "/shop.js") return new Response(javascript, { headers: { "Content-Type": "text/javascript; charset=utf-8" } });
+    if (pathname === "/api/coupons") return Response.json(Object.fromEntries(coupons));
+  }
+
   const scenario = debugScenarios.find(({ method, path }) => method === request.method && path === pathname);
 
   try {
+    if (pathname.startsWith("/debug/") && process.env.SANDBOX_DEMO_MODE !== "true") {
+      return createJsonResponse({ error: "Not found", code: "NOT_FOUND" }, 404, requestId, getElapsedMs(startedAt));
+    }
     if (pathname.startsWith("/debug/") && !isDebugAuthorized(request)) {
       return createJsonResponse(
         { error: "Unauthorized debug request", code: "UNAUTHORIZED" },
@@ -136,7 +152,15 @@ export async function handleHttpRequest(request: Request): Promise<Response> {
       pathname === "/debug/trigger-notify-storm";
 
     let webhook: TriaseWebhookResult | undefined;
-    if (scenario?.failure) {
+    if (mapped.code === "NEGATIVE_CHECKOUT_TOTAL" && pathname === "/api/checkout") {
+      webhook = await reportErrorToTriase({
+        serviceSlug: "checkout-api",
+        title: "Checkout gagal saat total diskon melebihi subtotal",
+        description: mapped.message,
+        stackTrace: mapped.stack,
+        affectedRequests: 1,
+      });
+    } else if (scenario?.failure) {
       webhook = await reportErrorToTriase({
         serviceSlug: scenario.serviceSlug,
         title: scenario.name,
@@ -153,11 +177,13 @@ export async function handleHttpRequest(request: Request): Promise<Response> {
       requestId,
     };
 
-    if (mapped.status >= 500) {
+    if (mapped.status >= 500 && process.env.SANDBOX_DEMO_MODE !== "true") {
+      responseBody.error = "Unable to process request";
+    } else if (mapped.status >= 500) {
       responseBody.stack = mapped.stack;
     }
 
-    if (webhook !== undefined) {
+    if (process.env.SANDBOX_DEMO_MODE === "true" && webhook !== undefined) {
       responseBody.webhook = webhook;
     }
 

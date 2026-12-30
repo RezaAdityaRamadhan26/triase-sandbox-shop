@@ -1,6 +1,8 @@
+import { CheckoutPricingError } from "../checkout";
 import { TimeoutError } from "../db/pool";
 
 export type GatewayErrorCode =
+  | "NEGATIVE_CHECKOUT_TOTAL"
   | "BAD_REQUEST"
   | "NOT_FOUND"
   | "POOL_EXHAUSTED"
@@ -59,6 +61,10 @@ export function getGatewayMetrics(): GatewayMetrics {
 export function mapErrorToHttp(error: unknown): MappedGatewayError {
   const message = error instanceof Error ? error.message : String(error);
   const stack = error instanceof Error ? error.stack : undefined;
+
+  if (error instanceof CheckoutPricingError) {
+    return { status: 500, code: "NEGATIVE_CHECKOUT_TOTAL", message, stack };
+  }
 
   if (
     error instanceof TypeError ||

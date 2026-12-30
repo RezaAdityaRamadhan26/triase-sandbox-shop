@@ -1,6 +1,17 @@
+import { calculateOrderTotal } from "./services/pricing";
 import { Pool } from "./db/pool";
 
+export const coupons = new Map([["HEMAT60", 60_000], ["HEMAT50", 50_000]]);
+
+export class CheckoutPricingError extends Error {
+  constructor(cause: Error) {
+    super(cause.message, { cause });
+    this.stack = cause.stack;
+  }
+}
+
 export interface CheckoutPayload {
+  couponCodes?: string[];
   orderId: string;
   amount: number;
   customerRef: string;
@@ -34,6 +45,20 @@ export async function handleCheckoutRequest(
 ): Promise<CheckoutReceipt> {
   validateCheckoutPayload(payload);
 
+  const codes = payload.couponCodes ?? [];
+  if (new Set(codes).size !== codes.length) throw new TypeError("Duplicate coupon code");
+  const discounts = codes.map((code) => {
+    const discount = coupons.get(code);
+    if (discount === undefined) throw new TypeError("Unknown coupon code");
+    return discount;
+  });
+  let total: number;
+  try {
+    total = calculateOrderTotal(payload.amount, discounts);
+  } catch (error) {
+    if (error instanceof RangeError) throw new CheckoutPricingError(error);
+    throw error;
+  }
   const connection = await Pool.acquire("checkout-api:/api/checkout");
   try {
     await Promise.resolve();
@@ -41,7 +66,7 @@ export async function handleCheckoutRequest(
     return {
       orderId: payload.orderId.trim(),
       customerRef: payload.customerRef.trim(),
-      amount: Math.round(payload.amount * 100) / 100,
+      amount: Math.round(total * 100) / 100,
       status: "confirmed",
       connectionId: connection.id,
       processedAt: new Date().toISOString(),

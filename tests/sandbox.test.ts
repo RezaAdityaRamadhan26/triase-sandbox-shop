@@ -1,4 +1,4 @@
-import { describe, expect, it, spyOn } from "bun:test";
+import { beforeAll, afterAll, describe, expect, it, spyOn } from "bun:test";
 import { handleHttpRequest } from "../src/index";
 import { reportErrorToTriase } from "../src/lib/triase-webhook";
 
@@ -54,6 +54,19 @@ function createJsonRequest(path: string, body?: unknown, method = "POST"): Reque
 }
 
 describe("triase-sandbox-shop HTTP handler", () => {
+  const keys = ["SANDBOX_DEMO_MODE", "SANDBOX_DEBUG_KEY", "TRIASE_API_URL"] as const;
+  const saved = keys.map((key) => [key, process.env[key]] as const);
+  beforeAll(() => {
+    process.env.SANDBOX_DEMO_MODE = "true";
+    process.env.SANDBOX_DEBUG_KEY = "";
+    process.env.TRIASE_API_URL = "";
+  });
+  afterAll(() => {
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
   it("checks actual pricing without creating a checkout or reporting an incident", async () => {
     const response = await handleHttpRequest(createJsonRequest("/health/checks/pricing", undefined, "GET"));
     const body = await response.json();

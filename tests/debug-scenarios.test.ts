@@ -36,7 +36,7 @@ const allTriggers = [
   ...scenarios.map(({ path }) => path),
 ];
 
-const envKeys = ["TRIASE_API_URL", "TRIASE_WEBHOOK_KEY", "SANDBOX_DEBUG_KEY"] as const;
+const envKeys = ["TRIASE_API_URL", "TRIASE_WEBHOOK_KEY", "SANDBOX_DEBUG_KEY", "SANDBOX_DEMO_MODE"] as const;
 const reports: { path: string; key: string | null; body: Record<string, unknown> }[] = [];
 const webhookKey = "synthetic-reporter-test-key";
 const debugKey = "synthetic-debug-test-key";
@@ -69,6 +69,7 @@ beforeAll(() => {
   });
   process.env.TRIASE_API_URL = webhookServer.url.origin;
   process.env.TRIASE_WEBHOOK_KEY = webhookKey;
+  process.env.SANDBOX_DEMO_MODE = "true";
   process.env.SANDBOX_DEBUG_KEY = "";
   sandboxServer = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: handleHttpRequest });
 });
@@ -83,6 +84,41 @@ afterAll(() => {
 });
 
 describe("production error demo scenarios", () => {
+  it("checks out using server coupons and reports pricing failures without exposing internals", async () => {
+    process.env.SANDBOX_DEMO_MODE = "false";
+    const before = reports.length;
+    const checkout = (couponCodes: unknown) => fetch(new URL("/api/checkout", sandboxServer.url), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ orderId: "test", customerRef: "customer", amount: 100000, couponCodes }),
+    });
+    try {
+      expect((await request("/debug/scenarios")).status).toBe(404);
+      for (const path of allTriggers) expect((await request(path, "POST")).status).toBe(404);
+      expect((await (await checkout(["HEMAT60"])).json()).amount).toBe(40000);
+      for (const invalid of [["unknown"], ["HEMAT50", "HEMAT50"], [1], null]) {
+        expect((await checkout(invalid)).status).toBe(400);
+      }
+      expect(reports.length).toBe(before);
+      const response = await checkout(["HEMAT60", "HEMAT50"]);
+      const body = await response.json();
+      if (response.ok) {
+        expect(body.amount).toBe(0);
+        expect(reports.length).toBe(before);
+      } else {
+        expect(response.status).toBe(500);
+        expect(body.code).toBe("NEGATIVE_CHECKOUT_TOTAL");
+        expect(body.stack).toBeUndefined();
+        expect(body.webhook).toBeUndefined();
+        expect(reports.length).toBe(before + 1);
+        expect(reports.at(-1)?.body.serviceSlug).toBe("checkout-api");
+        expect(String(reports.at(-1)?.body.stackTrace).replaceAll("\\", "/")).toContain("src/services/pricing.ts");
+      }
+    } finally {
+      process.env.SANDBOX_DEMO_MODE = "true";
+    }
+  });
+
   it.each(scenarios)("$path verifies the demo failure or recovered pricing response", async (scenario) => {
     const before = reports.length;
     const response = await request(scenario.path, "POST");

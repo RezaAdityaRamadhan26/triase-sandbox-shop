@@ -1,5 +1,7 @@
 # triase-sandbox-shop
 
+Jalankan `bun run dev` dan buka [Lereng Kopi](http://localhost:4100/). Tambahkan satu Aceh Gayo seharga Rp100.000, pilih kupon di keranjang, lalu lanjut ke checkout. HEMAT60 menghasilkan Rp40.000. Tambahkan HEMAT50 untuk memicu bug harga melalui checkout biasa selama perbaikannya belum diterapkan. Periksa Inbox TRIASE untuk laporan checkout-api. Setelah gagal, lepas HEMAT50 untuk mencoba lagi.
+
 Repositori sandbox layanan commerce sintetis yang dapat dijalankan langsung melalui Bun untuk pengujian investigasi insiden otomatis, inspeksi kode via GitHub API, dan pembuatan GitHub Issue oleh aplikasi **TRIASE**.
 
 ## Komponen Layanan
@@ -79,12 +81,26 @@ Salin `.env.example` menjadi `.env` lalu isi `TRIASE_API_URL` dan `TRIASE_WEBHOO
 PORT=4100
 TRIASE_API_URL=http://localhost:4000
 TRIASE_WEBHOOK_KEY=your_sandbox_webhook_key
+SANDBOX_DEMO_MODE=false
 SANDBOX_DEBUG_KEY=""
 ```
 
-Ketika kedua variabel webhook terisi, setiap kegagalan dari tujuh trigger debug yang sesuai dan `TimeoutError` dari `/api/checkout` serta `/api/notify` akan otomatis dikirim ke `POST ${TRIASE_API_URL}/api/incidents/report` dengan header `x-webhook-key` (timeout `3000ms`). Jika belum dikonfigurasi atau backend TRIASE tidak aktif, server sandbox tetap berjalan normal dan mengembalikan `{ forwarded: false, reason }` pada field `webhook`.
+Ketika kedua variabel webhook terisi, setiap kegagalan dari tujuh trigger debug yang sesuai dan `TimeoutError` dari `/api/checkout` serta `/api/notify` akan otomatis dikirim ke `POST ${TRIASE_API_URL}/api/incidents/report` dengan header `x-webhook-key` (timeout `3000ms`). Jika belum dikonfigurasi atau backend TRIASE tidak aktif, server sandbox tetap berjalan normal dan hanya menampilkan hasil webhook dalam mode demo.
+
+## Checkout lewat webhook
+
+Mode standar menerima pesanan melalui `POST /api/checkout`. Nilai kupon ditentukan server. Gunakan satu kupon HEMAT60 untuk mendapatkan total 40000 dari harga 100000. Dua kupon berikut memicu bug harga di versi yang belum diperbaiki.
+
+```powershell
+$body = @{ orderId="ORD-101"; customerRef="shop-101"; amount=100000; couponCodes=@("HEMAT60","HEMAT50") } | ConvertTo-Json
+Invoke-RestMethod http://localhost:4100/api/checkout -Method Post -ContentType application/json -Body $body
+```
+
+Jika fungsi pricing melempar RangeError, checkout membalas HTTP 500 dan mengirim stack trace ke TRIASE dengan slug `checkout-api`. Setelah perbaikan yang membatasi total minimum ke nol, pesanan yang sama seharusnya berhasil tanpa membuat insiden baru. Kupon tidak dikenal, ganda, atau salah format ditolak dengan HTTP 400.
 
 ## Kontrol debug
+
+Secara default `SANDBOX_DEMO_MODE=false`. Semua rute debug membalas 404, parameter latensi buatan diabaikan, dan respons checkout tidak memuat stack trace maupun hasil webhook. Contoh perintah debug hanya berlaku saat `SANDBOX_DEMO_MODE=true` di lingkungan terpisah. Gunakan backend dan kunci webhook khusus demo. Pada NODE_ENV=production, mode demo juga mewajibkan SANDBOX_DEBUG_KEY.
 
 Jika `SANDBOX_DEBUG_KEY` diisi, seluruh endpoint `/debug/*` memerlukan header `x-debug-key`. Akses tanpa key atau dengan key salah menghasilkan HTTP 401. Gunakan key sintetis saat konfigurasi demo, dan isi key yang kuat pada deployment. Saat key kosong, trigger tersedia langsung untuk demo lokal.
 
